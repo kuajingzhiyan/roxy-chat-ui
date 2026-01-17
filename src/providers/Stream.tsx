@@ -79,11 +79,10 @@ function handleStreamingChunk(
     const updatedMessages = [...messages];
     const existing = updatedMessages[existingIndex] as any;
 
-    // 🔧 Defense 1: Skip chunks for completed messages
-    const isCompleted = !existing.additional_kwargs?.is_streaming;
+    // Allow chunks unless explicitly marked completed.
+    const isCompleted = existing.additional_kwargs?.is_streaming === false;
     if (isCompleted) {
-      console.log('[Stream] Skipping chunk for completed message:', chunk.message_id);
-      return messages;  // Return original array, no modifications
+      return messages;
     }
 
     if (chunk.type === "reasoning_chunk") {
