@@ -109,6 +109,11 @@ export function AssistantMessage({
 }) {
   const content = message?.content ?? [];
   const contentString = getContentString(content);
+  const reasoningContent = (message as Record<string, unknown> | undefined)
+    ?.additional_kwargs as Record<string, unknown> | undefined;
+  const reasoningText = reasoningContent?.reasoning_content as
+    | string
+    | undefined;
   const [hideToolCalls] = useQueryState(
     "hideToolCalls",
     parseAsBoolean.withDefault(false),
@@ -159,6 +164,17 @@ export function AssistantMessage({
           </>
         ) : (
           <>
+            {reasoningText && (
+              <details className="mb-2 rounded-lg border border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800/50">
+                <summary className="cursor-pointer px-3 py-2 text-sm font-medium text-gray-600 dark:text-gray-400">
+                  💭 Thinking...
+                </summary>
+                <div className="border-t border-gray-200 px-3 py-2 dark:border-gray-700">
+                  <MarkdownText>{reasoningText}</MarkdownText>
+                </div>
+              </details>
+            )}
+
             {contentString.length > 0 && (
               <div className="py-1">
                 <MarkdownText>{contentString}</MarkdownText>
