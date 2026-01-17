@@ -27,6 +27,25 @@ import { toast } from "sonner";
 
 export type StateType = { messages: Message[]; ui?: UIMessage[] };
 
+// 流式 chunk 类型定义
+interface StreamingChunk {
+  type: "reasoning_chunk" | "content_chunk";
+  message_id: string;
+  content: string;
+}
+
+// 类型守卫函数
+function isStreamingChunk(event: unknown): event is StreamingChunk {
+  return (
+    typeof event === "object" &&
+    event !== null &&
+    "type" in event &&
+    ((event as any).type === "reasoning_chunk" || (event as any).type === "content_chunk") &&
+    "message_id" in event &&
+    "content" in event
+  );
+}
+
 const useTypedStream = useStream<
   StateType,
   {
@@ -44,6 +63,68 @@ const StreamContext = createContext<StreamContextType | undefined>(undefined);
 
 async function sleep(ms = 4000) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+// 处理流式 chunk，累积到消息中
+function handleStreamingChunk(
+  messages: Message[],
+  chunk: StreamingChunk
+): Message[] {
+  const existingIndex = messages.findIndex(
+    (m) => m.id === chunk.message_id && m.type === "ai"
+  );
+
+  if (existingIndex >= 0) {
+    // 更新已存在的流式消息
+    const updatedMessages = [...messages];
+    const existing = updatedMessages[existingIndex] as any;
+
+    // 🔧 Defense 1: Skip chunks for completed messages
+    const isCompleted = !existing.additional_kwargs?.is_streaming;
+    if (isCompleted) {
+      console.log('[Stream] Skipping chunk for completed message:', chunk.message_id);
+      return messages;  // Return original array, no modifications
+    }
+
+    if (chunk.type === "reasoning_chunk") {
+      const currentReasoning = existing.additional_kwargs?.reasoning_content || "";
+      updatedMessages[existingIndex] = {
+        ...existing,
+        additional_kwargs: {
+          ...existing.additional_kwargs,
+          reasoning_content: currentReasoning + chunk.content,
+          is_streaming: true,
+        },
+      };
+    } else {
+      const currentContent = Array.isArray(existing.content)
+        ? existing.content[0]?.text || ""
+        : existing.content || "";
+      updatedMessages[existingIndex] = {
+        ...existing,
+        content: currentContent + chunk.content,
+        additional_kwargs: {
+          ...existing.additional_kwargs,
+          is_streaming: true,
+        },
+      };
+    }
+
+    return updatedMessages;
+  } else {
+    // 创建新的流式消息占位符
+    const newMessage: Message = {
+      id: chunk.message_id,
+      type: "ai",
+      content: chunk.type === "content_chunk" ? chunk.content : "",
+      additional_kwargs: {
+        reasoning_content: chunk.type === "reasoning_chunk" ? chunk.content : undefined,
+        is_streaming: true,
+      },
+    } as any;
+
+    return [...messages, newMessage];
+  }
 }
 
 async function checkGraphStatus(
@@ -86,10 +167,19 @@ const StreamSession = ({
     threadId: threadId ?? null,
     fetchStateHistory: true,
     onCustomEvent: (event, options) => {
+      // 处理 UI 消息
       if (isUIMessage(event) || isRemoveUIMessage(event)) {
         options.mutate((prev) => {
           const ui = uiMessageReducer(prev.ui ?? [], event);
           return { ...prev, ui };
+        });
+      }
+
+      // 处理流式 chunks
+      if (isStreamingChunk(event)) {
+        options.mutate((prev) => {
+          const messages = handleStreamingChunk(prev.messages ?? [], event);
+          return { ...prev, messages };
         });
       }
     },
